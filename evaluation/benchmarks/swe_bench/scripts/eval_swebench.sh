@@ -1,0 +1,1 @@
+./evaluation/benchmarks/swe_bench/scripts/eval_infer.sh /root/OpenHands/evaluation/evaluation_outputs/outputs/princeton-nlp__SWE-bench_Verified-test/CodeActAgent/deepseek-v3-0324_maxiter_100_N_v0.50.0-no-hint-run_1/output.jsonl "" "princeton-nlp/SWE-bench_Verified"

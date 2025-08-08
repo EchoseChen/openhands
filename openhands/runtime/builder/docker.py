@@ -178,6 +178,7 @@ class DockerRuntimeBuilder(RuntimeBuilder):
 
             if process.stdout:
                 for line in iter(process.stdout.readline, ''):
+                    print(line)
                     line = line.strip()
                     if line:
                         self._output_logs(line)
@@ -185,6 +186,7 @@ class DockerRuntimeBuilder(RuntimeBuilder):
             return_code = process.wait()
 
             if return_code != 0:
+                # exit(0)
                 raise subprocess.CalledProcessError(
                     return_code,
                     process.args,
@@ -244,6 +246,92 @@ class DockerRuntimeBuilder(RuntimeBuilder):
             f'Image {target_image_repo} with tags [{tags_str}] built successfully'
         )
         return target_image_hash_name
+
+    def check_image_exists_in_registry(self, image_name: str) -> bool:
+        """Lightweight check if image exists in remote registry without pulling.
+
+        Args:
+            image_name (str): The Docker image to check (<image repo>:<image tag>)
+        Returns:
+            bool: Whether the Docker image exists in the remote registry
+        """
+        if not image_name:
+            logger.error(f'Invalid image name: `{image_name}`')
+            return False
+
+        try:
+            # Parse image name and tag
+            if ':' in image_name:
+                image_repo, image_tag = image_name.split(':', 1)
+            else:
+                image_repo = image_name
+                image_tag = 'latest'
+
+            # Use Docker registry API v2 to check manifest
+            logger.debug(f'Checking if image exists in registry: {image_name}')
+
+            # Try to inspect the image manifest without pulling
+            try:
+                # This will raise an exception if the image doesn't exist
+                manifest = self.docker_client.api.inspect_distribution(image_name)
+                if manifest:
+                    logger.debug(f'Image {image_name} exists in registry')
+                    return True
+            except docker.errors.APIError as e:
+                # Check if it's a "not found" error
+                if e.response and e.response.status_code == 404:
+                    logger.debug(f'Image {image_name} not found in registry')
+                    return False
+                else:
+                    # For other API errors, fall back to trying a minimal pull check
+                    logger.debug(f'Registry API error for {image_name}: {e}')
+                    return self._fallback_registry_check(image_repo, image_tag)
+            except Exception as e:
+                logger.debug(f'Error checking registry for {image_name}: {e}')
+                return self._fallback_registry_check(image_repo, image_tag)
+
+        except Exception as e:
+            logger.debug(f'Failed to check image existence in registry: {e}')
+            return False
+
+        return False
+
+    def _fallback_registry_check(self, image_repo: str, image_tag: str) -> bool:
+        """Fallback method to check image existence by attempting to pull manifest only."""
+        try:
+            # Try to get image info without actually pulling the layers
+            # This is a lightweight way to check if image exists
+            response_count = 0
+            for line in self.docker_client.api.pull(
+                image_repo, tag=image_tag, stream=True, decode=True
+            ):
+                response_count += 1
+                # Stop at first successful response - we don't need to download
+                if 'status' in line:
+                    if 'Pulling from' in line['status'] or 'Image is up to date' in line['status']:
+                        logger.debug(f'Image {image_repo}:{image_tag} exists in registry')
+                        return True
+                if 'error' in line:
+                    if 'not found' in line['error'].lower():
+                        logger.debug(f'Image {image_repo}:{image_tag} not found in registry')
+                        return False
+                # Limit check to first few responses to avoid downloading
+                if response_count >= 3:
+                    break
+            return True
+        except docker.errors.NotFound:
+            logger.debug(f'Image {image_repo}:{image_tag} not found in registry')
+            return False
+        except docker.errors.APIError as e:
+            # Handle authentication/permission errors
+            if e.response and e.response.status_code in [401, 403, 404]:
+                logger.debug(f'Image {image_repo}:{image_tag} not accessible or not found: {e.response.status_code}')
+                return False
+            logger.debug(f'Registry API error for {image_repo}:{image_tag}: {e}')
+            return False
+        except Exception as e:
+            logger.debug(f'Fallback check failed for {image_repo}:{image_tag}: {e}')
+            return False
 
     def image_exists(self, image_name: str, pull_from_repo: bool = True) -> bool:
         """Check if the image exists in the registry (try to pull it first) or in the local store.

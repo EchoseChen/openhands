@@ -402,6 +402,8 @@ class DockerRuntime(ActionExecutionClient):
         try:
             if self.runtime_container_image is None:
                 raise ValueError('Runtime container image is not set')
+            command += ['--no-enable-browser']
+            print(self.runtime_container_image, command, port_mapping)
             self.container = self.docker_client.containers.run(
                 self.runtime_container_image,
                 command=command,
@@ -414,6 +416,7 @@ class DockerRuntime(ActionExecutionClient):
                 detach=True,
                 environment=environment,
                 volumes=volumes,  # type: ignore
+                remove=True,
                 device_requests=device_requests,
                 **(self.config.sandbox.docker_runtime_kwargs or {}),
             )

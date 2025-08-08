@@ -1,7 +1,11 @@
 import os
 
-from browsergym.core.action.highlevel import HighLevelActionSet
-from browsergym.utils.obs import flatten_axtree_to_str
+try:
+    from browsergym.core.action.highlevel import HighLevelActionSet
+    from browsergym.utils.obs import flatten_axtree_to_str
+except ImportError:
+    HighLevelActionSet = None
+    flatten_axtree_to_str = None
 
 from openhands.agenthub.browsing_agent.response_parser import BrowsingResponseParser
 from openhands.controller.agent import Agent
@@ -113,6 +117,9 @@ class BrowsingAgent(Agent):
         super().__init__(llm, config)
         # define a configurable action space, with chat functionality, web navigation, and webpage grounding using accessibility tree and HTML.
         # see https://github.com/ServiceNow/BrowserGym/blob/main/core/src/browsergym/core/action/highlevel.py for more details
+        if HighLevelActionSet is None:
+            raise ImportError("BrowserGym not available. Install with: pip install browsergym-core")
+        
         action_subsets = ['chat', 'bid']
         if USE_NAV:
             action_subsets.append('nav')

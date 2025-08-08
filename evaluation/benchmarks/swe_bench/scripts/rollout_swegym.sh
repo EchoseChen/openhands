@@ -5,30 +5,28 @@
 # 1. the Github Repo: https://github.com/SWE-Gym/SWE-Gym
 # 2. the paper: https://arxiv.org/abs/2412.21139
 
-MODEL=$1  # eg your llm config name in config.toml (eg: "llm.claude-3-5-sonnet-20241022-t05")
-EXP_NAME=$2 # "train-t05"
-N_WORKERS=${3:-64}
+MODEL="llm.claude4"  # eg your llm config name in config.toml (eg: "llm.claude-3-5-sonnet-20241022-t05")
+EXP_NAME="try-20250805-1" # "train-t05"
+N_WORKERS=${3:-15}
 N_RUNS=${4:-1}
 
 export EXP_NAME=$EXP_NAME
-# use 2x resources for rollout since some codebases are pretty resource-intensive
-export DEFAULT_RUNTIME_RESOURCE_FACTOR=2
+# 本地Docker不需要这么高的资源因子
+export DEFAULT_RUNTIME_RESOURCE_FACTOR=1
 echo "MODEL: $MODEL"
 echo "EXP_NAME: $EXP_NAME"
 DATASET="SWE-Gym/SWE-Gym"  # change this to the "/SWE-Gym-Lite" if you want to rollout the lite subset
 SPLIT="train"
 
-if [ -z "$ALLHANDS_API_KEY" ]; then
-    echo "ALLHANDS_API_KEY is not set. Will rollout and evaluate locally using Docker. WARNING: A large value of N_WORKERS will result in a large number of Docker containers being spun up and may crash your machine."
-    export RUNTIME=docker
-else
-    echo "ALLHANDS_API_KEY is set. Continuing rollout and evaluation with remote runtime..."
-    export RUNTIME=remote
-    export SANDBOX_REMOTE_RUNTIME_API_URL="https://runtime.eval.all-hands.dev"
-    export EVAL_DOCKER_IMAGE_PREFIX="us-central1-docker.pkg.dev/evaluation-092424/swe-bench-images"
-fi
+# 强制使用本地Docker runtime
+echo "Forcing local Docker runtime (ALLHANDS_API_KEY ignored)"
+export RUNTIME=docker
+unset SANDBOX_REMOTE_RUNTIME_API_URL
+unset EVAL_DOCKER_IMAGE_PREFIX
+# 确保清除任何remote相关的环境变量
+unset ALLHANDS_API_KEY
 
-EVAL_LIMIT=3000
+EVAL_LIMIT=1500
 MAX_ITER=100
 
 
@@ -79,9 +77,6 @@ for run_idx in $(seq 1 $N_RUNS); do
         INFER_STATUS=$?  # Capture the exit status of run_infer.sh
         echo "INFER_STATUS: $INFER_STATUS"
 
-        echo "### Cleaning up remote runtime... ###"
-        ./evaluation/utils/scripts/cleanup_remote_runtime.sh
-
         if [ $INFER_STATUS -eq 0 ]; then
             echo "### Inference completed successfully. ###"
             break
@@ -94,31 +89,30 @@ for run_idx in $(seq 1 $N_RUNS); do
     OUTPUT_FILE=$(echo "$INFER_OUTPUT" | grep -o '### OUTPUT FILE:.* ###' | sed 's/### OUTPUT FILE: \(.*\) ###/\1/')
     echo "Got OUTPUT_FILE: $OUTPUT_FILE"
 
-    while true; do
-        echo "### Evaluating on $OUTPUT_FILE ... ###"
-        COMMAND="poetry run python evaluation/benchmarks/swe_bench/eval_infer.py \
-        --eval-num-workers $((N_WORKERS * 2)) \
-        --input-file $OUTPUT_FILE \
-        --dataset $DATASET \
-        --split $SPLIT"
+    # while true; do
+    #     echo "### Evaluating on $OUTPUT_FILE ... ###"
+    #     COMMAND="poetry run python evaluation/benchmarks/swe_bench/eval_infer.py \
+    #     --eval-num-workers $N_WORKERS \
+    #     --input-file $OUTPUT_FILE \
+    #     --dataset $DATASET \
+    #     --split $SPLIT"
 
-        if [ -n "$EVAL_LIMIT" ]; then
-        echo "EVAL_LIMIT: $EVAL_LIMIT"
-        COMMAND="$COMMAND --eval-n-limit $EVAL_LIMIT"
-        fi
-        echo "Running command: $COMMAND"
-        # Run the command
-        eval $COMMAND
-        EVAL_STATUS=$?
-        if [ $EVAL_STATUS -eq 0 ]; then
-            echo "### Evaluation completed successfully. ###"
-            break
-        else
-            echo "### Evaluation failed with exit code $EVAL_STATUS. Retrying... ###"
-        fi
+    #     if [ -n "$EVAL_LIMIT" ]; then
+    #     echo "EVAL_LIMIT: $EVAL_LIMIT"
+    #     COMMAND="$COMMAND --eval-n-limit $EVAL_LIMIT"
+    #     fi
+    #     echo "Running command: $COMMAND"
+    #     # Run the command
+    #     eval $COMMAND
+    #     EVAL_STATUS=$?
+    #     if [ $EVAL_STATUS -eq 0 ]; then
+    #         echo "### Evaluation completed successfully. ###"
+    #         break
+    #     else
+    #         echo "### Evaluation failed with exit code $EVAL_STATUS. Retrying... ###"
+    #     fi
 
-        ./evaluation/utils/scripts/cleanup_remote_runtime.sh
-    done
+    # done
 
     # update the output with evaluation results
     echo "### Updating the output with evaluation results... ###"

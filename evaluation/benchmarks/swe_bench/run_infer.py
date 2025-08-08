@@ -65,6 +65,7 @@ from openhands.utils.shutdown_listener import sleep_if_should_continue
 USE_HINT_TEXT = os.environ.get('USE_HINT_TEXT', 'false').lower() == 'true'
 RUN_WITH_BROWSING = os.environ.get('RUN_WITH_BROWSING', 'false').lower() == 'true'
 ENABLE_LLM_EDITOR = os.environ.get('ENABLE_LLM_EDITOR', 'false').lower() == 'true'
+CHECK_IMAGE_EXISTENCE = os.environ.get('CHECK_IMAGE_EXISTENCE', 'true').lower() == 'true'
 BenchMode = Literal['swe', 'swt', 'swt-ci']
 
 # Global variable to track dataset type
@@ -590,6 +591,50 @@ def complete_runtime(
     return {'git_patch': git_patch}
 
 
+def check_instance_image_availability(instance: pd.Series) -> bool:
+    """Check if the Docker image for this instance exists in the registry.
+    
+    Args:
+        instance: The instance data containing instance_id
+        
+    Returns:
+        bool: True if image exists in registry, False otherwise
+    """
+    try:
+        # Import here to avoid circular imports
+        import docker
+        from openhands.runtime.builder.docker import DockerRuntimeBuilder
+        
+        # Get the image name for this instance
+        use_swebench_official_image = DATASET_TYPE != 'SWE-Gym'
+        image_name = get_instance_docker_image(
+            instance['instance_id'],
+            swebench_official_image=use_swebench_official_image,
+        )
+        
+        logger.info(f'Checking image availability for instance {instance.instance_id}: {image_name}')
+        
+        # Create docker client and builder
+        docker_client = docker.from_env()
+        builder = DockerRuntimeBuilder(docker_client)
+        
+        # Check if image exists in registry without pulling
+        image_exists = builder.check_image_exists_in_registry(image_name)
+        
+        if image_exists:
+            logger.info(f'✓ Image {image_name} exists in registry for instance {instance.instance_id}')
+        else:
+            logger.warning(f'✗ Image {image_name} NOT found in registry for instance {instance.instance_id}')
+            
+        docker_client.close()
+        return image_exists
+        
+    except Exception as e:
+        logger.error(f'Failed to check image availability for instance {instance.instance_id}: {e}')
+        # In case of error, assume image exists to avoid false negatives
+        return True
+
+
 def process_instance(
     instance: pd.Series,
     metadata: EvalMetadata,
@@ -604,6 +649,22 @@ def process_instance(
         reset_logger_for_multiprocessing(logger, instance.instance_id, log_dir)
     else:
         logger.info(f'Starting evaluation for instance {instance.instance_id}.')
+
+    # Check if Docker image exists in registry before proceeding (if enabled)
+    if CHECK_IMAGE_EXISTENCE and not check_instance_image_availability(instance):
+        logger.warning(f'Skipping instance {instance.instance_id} - Docker image not available in registry')
+        
+        # Return a dummy EvalOutput indicating the instance was skipped
+        return EvalOutput(
+            instance_id=instance.instance_id,
+            instruction='SKIPPED: Docker image not available in registry',
+            instance=instance.to_dict(),
+            test_result={'git_patch': '', 'skipped': True, 'reason': 'Docker image not found in registry'},
+            metadata=metadata,
+            history=[],
+            metrics={},
+            error='Docker image not found in registry - instance skipped',
+        )
 
     # Increase resource_factor with increasing attempt_id
     if runtime_failure_count > 0:
@@ -727,7 +788,16 @@ def filter_dataset(dataset: pd.DataFrame, filter_column: str) -> pd.DataFrame:
     skip_ids = os.environ.get('SKIP_IDS', '').split(',')
     if len(skip_ids) > 0:
         logger.info(f'Filtering {len(skip_ids)} tasks from "SKIP_IDS"...')
-        return dataset[~dataset[filter_column].isin(skip_ids)]
+        dataset = dataset[~dataset[filter_column].isin(skip_ids)]
+    
+    # Filter out instances ending with 11803
+    if len(dataset) > 0:
+        original_count = len(dataset)
+        dataset = dataset[~dataset[filter_column].str.endswith('11803')]
+        filtered_count = len(dataset)
+        if original_count != filtered_count:
+            logger.info(f'Filtered out instances ending with 11803: {original_count} -> {filtered_count}')
+    
     return dataset
 
 

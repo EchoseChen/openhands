@@ -1,0 +1,1 @@
+./evaluation/benchmarks/swe_bench/scripts/eval_infer.sh /root/OpenHands/evaluation/evaluation_outputs/outputs/SWE-Gym__SWE-Gym-train/CodeActAgent/deepseek-v3-0324_maxiter_100_N_v0.50.0-no-hint-try-20250801-1-run_1/output.jsonl "" "SWE-Gym/SWE-Gym" "train"
